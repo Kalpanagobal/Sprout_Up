@@ -1,0 +1,1135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SproutUP - Daily Insights for Tomorrow's Yield</title>
+    <!-- OPTIMIZATION 1: Use CDNs for simplicity/performance in a single-file setup -->
+    <!-- Tailwind CSS CDN for modern aesthetics -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js CDN for dynamic price history graph -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+    
+    <!-- Load Firebase Modules (v11.6.1) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signOut, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, getDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // =========================================================================
+        // 1. GLOBAL STATE & CONFIGURATION
+        // =========================================================================
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-agri-app';
+        // IMPORTANT: Replace __firebase_config and __initial_auth_token with your actual Firebase configuration objects/values for production.
+       const firebaseConfig = {
+  apiKey: "AIzaSyBuHOnZd--3lD81losBKC5mJhjbX1-A5wQ",
+  authDomain: "sproutup-f77d8.firebaseapp.com",
+  projectId: "sproutup-f77d8",
+  storageBucket: "sproutup-f77d8.appspot.com",
+  messagingSenderId: "1069490507205",
+  appId: "1:1069490507205:web:b63c3f6815ed2d982a4fac",
+  measurementId: "G-QL3J025VPR"
+};
+
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        let app, db, auth, userId = null; 
+        let farmerData = null; 
+        let currentMobile = null; 
+        let authReady = false; // Flag to track if Firebase Auth/Firestore is ready
+        let currentView = 'dashboard'; 
+        let currentMarketData = null; 
+
+        // Firestore Path Definition (Public data accessible by user's mobile number)
+        const FARMER_COLLECTION_PATH = (mobile) => `artifacts/${appId}/public/data/farmerProfiles/${mobile}`;
+
+        // Data for dropdowns and simulations
+        const TN_DISTRICTS = [
+            'Coimbatore', 'Madurai', 'Erode', 'Trichy', 'Salem', 'Chennai', 
+            'Thanjavur', 'Tirunelveli', 'Kanyakumari', 'Dindigul', 'Namakkal', 
+            'Villupuram', 'Krishnagiri', 'Tiruvannamalai'
+        ];
+
+        const CROP_OPTIONS = [
+            'Tomato', 'Paddy', 'Onion', 'Cotton', 'Chilli', 'Groundnut', 
+            'Sugarcane', 'Banana', 'Turmeric', 'Mango', 'Coconut'
+        ];
+        
+        const CROP_BASES = {
+            'Tomato': { base: 35, harvest: '2025-11-15' }, 'Paddy': { base: 22, harvest: '2025-12-20' }, 
+            'Onion': { base: 40, harvest: '2025-10-28' }, 'Cotton': { base: 75, harvest: '2026-01-05' }, 
+            'Chilli': { base: 140, harvest: '2026-02-10' }, 'Groundnut': { base: 65, harvest: '2025-12-05' },
+            'Sugarcane': { base: 4.5, harvest: '2026-03-01' }, 'Banana': { base: 18, harvest: '2025-11-01' },
+            'Turmeric': { base: 95, harvest: '2026-01-25' }, 'Mango': { base: 60, harvest: '2026-04-10' },
+            'Coconut': { base: 30, harvest: '2025-12-15' }, 
+        };
+        
+        // I18n Content (English and Tamil)
+        const I18N = {
+            en: {
+                title: "SproutUP", moto: "Daily Insights for Tomorrow's Yield", name: "Farmer Name", contact: "Mobile Number", crop_type: "Crop Type", region: "Region/Village (Tamil Nadu Districts)", required_field: "All fields are required.", dashboard_h: "Prediction Dashboard", welcome: "Welcome back", user_id: "User ID", menu_dashboard: "Dashboard", menu_schemes: "Govt. Schemes", menu_rewards: "Smart Farmers Rewards", menu_profile: "Edit Profile", login_subtext: "Please login with your Mobile Number and Password to access personalized market advice.", login_mobile: "Mobile Number", login_pass: "Password", login_note: "New user? Click below to Register.", login_register_link: "Don't have an account? Register here.", login_btn: "Login to Dashboard", login_required_fields: "Mobile Number and Password are required.", login_invalid_credentials: "Invalid mobile number or password.", login_success: "Login successful! Loading dashboard...", login_failed: "Login failed. Please try again.", register_h: "New Farmer Registration", register_mobile: "Mobile Number (Used for Login)", register_pass: "Password (Min 6 characters)", register_pass_placeholder: "min 6 characters", register_btn: "Register & Login", register_success: "Registration successful! Redirecting to Dashboard.", register_error_exists: "Account with this mobile number already exists. Please log in.", register_error: "Registration failed. Please try again.", update_btn: "Update Profile", logout: "Logout", logout_success: "Logout successful!", rewards_h: "Smart Farmers Rewards & Daily Check-in", checkin_btn: "Check-in Now (+50 Coins)", checkin_done: "Checked In! Come back tomorrow.", checkin_success: "Daily check-in successful! +50 Coins added.", checkin_error: "Check-in failed. Please try again.", claim_btn: "Claim ₹100 Reward (1000 Coins)", claim_success: "Successfully claimed ₹%s! Coins deducted.", claim_error_min: "Not enough coins. Minimum 1000 coins required to claim.", schemes_h: "Government Schemes for Farmers", schemes_intro: "Access central and state government schemes tailored for Tamil Nadu agriculture.", scheme1_title: "Precision Farming Subsidy (State)", scheme1_desc: "Get up to 50% subsidy on micro-irrigation systems, including drip and sprinkler sets.", scheme2_title: "Crop Insurance Scheme (Central)", scheme2_desc: "Insure your main crops against natural calamities, ensuring financial stability.", scheme3_title: "Farm Mechanization Aid (State)", scheme3_desc: "Financial assistance for purchasing tractors, power tillers, and other farm machinery.", current_price: "Current Market Price Details for %s", farmer_price: "Farmer Selling Price (Per Kg)", best_region: "Highest Price Region Nearby", prediction_h: "Price Prediction & Advice", price_history: "30-Day Price History", consultation: "Request 1-on-1 Consultation", loading: "Fetching Real-Time ML Data...", harvest_date: "Estimated Harvest Date:", market_trends: "Market Trends (Last 24 Hrs)", top_gainer: "Top Gaining Crop", top_loser: "Top Losing Crop", wait: "WAIT", sell: "SELL NOW", hold: "HOLD", wait_advice: "The predicted price shows an upward trend. Wait for 2-3 more days to maximize profit.", sell_advice: "The predicted price is peaking today. Consider selling now before the trend changes.", hold_advice: "The market is stable. Monitor closely or sell small batches.", reload_app: "Reload App", live_preview: "Live Market Preview (ML Based)", live_price: "Current Price Range (Per Kg)", select_crop: "Select Crop", select_region: "Select Region", chart_tooltip: "Day %d: ₹%s", live_commodity: "Live Commodity Prices", gauge_advice: "Prediction Strength",
+            },
+            ta: {
+                title: "ஸ்ப்ரவுட்அப்", moto: "நாளை விளைச்சலுக்கான தினசரி நுண்ணறிவு", name: "விவசாயி பெயர்", contact: "கைபேசி எண்", crop_type: "பயிர் வகை", region: "பகுதி/கிராமம் (தமிழ்நாடு மாவட்டங்கள்)", required_field: "அனைத்து துறைகளும் தேவை.", dashboard_h: "முன்னறிவிப்பு பலகை", welcome: "மீண்டும் வருக", user_id: "பயனர் ஐடி", menu_dashboard: "முன்னறிவிப்பு", menu_schemes: "அரசு மானியங்கள்", menu_rewards: "ஸ்மார்ட் விவசாயிகள் வெகுமதிகள்", menu_profile: "சுயவிவரம் திருத்து", login_subtext: "தனிப்பயனாக்கப்பட்ட சந்தை ஆலோசனையை அணுக உங்கள் கைபேசி எண் மற்றும் கடவுச்சொல்லைப் பயன்படுத்தி உள்நுழையவும்.", login_mobile: "கைபேசி எண்", login_pass: "கடவுச்சொல்", login_note: "புதிய பயனரா? பதிவு செய்ய கீழே கிளிக் செய்யவும்.", login_register_link: "கணக்கு இல்லையா? இங்கே பதிவு செய்யவும்.", login_btn: "பலகத்திற்கு உள்நுழைக", login_required_fields: "கைபேசி எண் மற்றும் கடவுச்சொல் தேவை.", login_invalid_credentials: "தவறான கைபேசி எண் அல்லது கடவுச்சொல்.", login_success: "உள்நுழைவு வெற்றிகரம்! பலகத்தை ஏற்றுகிறது...", login_failed: "உள்நுழைவு தோல்வியடைந்தது. மீண்டும் முயற்சிக்கவும்.", register_h: "புதிய விவசாயி பதிவு", register_mobile: "கைபேசி எண் (உள்நுழைவுக்கு பயன்படுத்தப்படும்)", register_pass: "கடவுச்சொல் (குறைந்தபட்சம் 6 எழுத்துக்கள்)", register_pass_placeholder: "குறைந்தபட்சம் 6 எழுத்துக்கள்", register_btn: "பதிவு செய்து உள்நுழைக", register_success: "பதிவு வெற்றிகரம்! பலகத்திற்கு திருப்பி விடப்படுகிறது.", register_error_exists: "இந்த கைபேசி எண்ணுடன் கணக்கு ஏற்கனவே உள்ளது. தயவுசெய்து உள்நுழைவு.", register_error: "பதிவு தோல்வியடைந்தது. மீண்டும் முயற்சிக்கவும்.", update_btn: "சுயவிவரத்தைப் புதுப்பிக்கவும்", logout: "வெளியேறு", logout_success: "வெளியேற்றம் வெற்றி!", rewards_h: "ஸ்மார்ட் விவசாயிகள் வெகுமதிகள் மற்றும் தினசரி செக்-இன்", checkin_btn: "இப்போது செக்-இன் செய்யவும் (+50 நாணயங்கள்)", checkin_done: "செக்-இன் முடிந்தது! நாளை வாருங்கள்.", checkin_success: "தினசரி செக்-இன் வெற்றி! +50 நாணயங்கள் சேர்க்கப்பட்டன.", checkin_error: "செக்-இன் தோல்வியடைந்தது. மீண்டும் முயற்சிக்கவும்.", claim_btn: "₹100 வெகுமதியைப் பெறுங்கள் (1000 நாணயங்கள்)", claim_success: "₹%s வெற்றிகரமாகப் பெறப்பட்டது! நாணயங்கள் கழிக்கப்பட்டன.", claim_error_min: "போதுமான நாணயங்கள் இல்லை. பெற குறைந்தபட்சம் 1000 நாணயங்கள் தேவை.", schemes_h: "விவசாயிகளுக்கான அரசு மானியங்கள்", schemes_intro: "தமிழ்நாடு விவசாயத்திற்காக மத்திய மற்றும் மாநில அரசு திட்டங்களை அணுகவும்.", scheme1_title: "துல்லியமான விவசாய மானியம் (மாநிலம்)", scheme1_desc: "சொட்டுநீர் மற்றும் தெளிப்பான் அமைப்புகள் உட்பட நுண்ணீர் பாசன அமைப்புகளுக்கு 50% வரை மானியம் பெறுங்கள்.", scheme2_title: "பயிர் காப்பீட்டுத் திட்டம் (மத்திய)", scheme2_desc: "இயற்கை சீற்றங்களுக்கு எதிராக உங்கள் முக்கிய பயிர்களை காப்பீடு செய்து, நிதி ஸ்திரத்தன்மையை உறுதி செய்யுங்கள்.", scheme3_title: "பண்ணை இயந்திரமயமாக்கல் உதவி (மாநிலம்)", scheme3_desc: "டிராக்டர்கள், பவர் டில்லர்கள் மற்றும் பிற பண்ணை இயந்திரங்களை வாங்குவதற்கு நிதி உதவி.", current_price: "%s க்கான தற்போதைய சந்தை விலை விவரங்கள்", farmer_price: "விவசாயி விற்கும் விலை (ஒரு கிலோ)", best_region: "அருகிலுள்ள அதிக விலை உள்ள பகுதி", prediction_h: "விலை முன்னறிவிப்பு மற்றும் ஆலோசனை", price_history: "30-நாள் விலை வரலாறு", consultation: "1-க்கு-1 ஆலோசனைக்கு கோரிக்கை", loading: "நிகழ்நேர ML தரவை எடுக்கிறது...", harvest_date: "மதிப்பிடப்பட்ட அறுவடை தேதி:", market_trends: "சந்தை போக்குகள் (கடந்த 24 மணிநேரம்)", top_gainer: "அதிக லாபம் தரும் பயிர்", top_loser: "அதிக இழப்பைத் தரும் பயிர்", wait: "காத்திருங்கள்", sell: "இப்போது விற்கவும்", hold: "தக்கவைக்கவும்", wait_advice: "முன்னறிவிக்கப்பட்ட விலை உயரும் போக்கைக் காட்டுகிறது. அதிக லாபத்திற்கு மேலும் 2-3 நாட்கள் காத்திருக்கவும்.", sell_advice: "முன்னறிவிக்கப்பட்ட விலை இன்று உச்சத்தில் உள்ளது. போக்கு மாறுவதற்கு முன் இப்போதே விற்கவும்.", hold_advice: "சந்தை நிலையாக உள்ளது. நெருக்கமாக கண்காணிக்கவும் அல்லது சிறிய தொகுதிகளாக விற்கவும்.", reload_app: "பயன்பாட்டை மறுஏற்றம் செய்க", live_preview: "நேரடி சந்தை முன்னோட்டம் (ML அடிப்படையிலானது)", live_price: "தற்போதைய விலை வரம்பு (ஒரு கிலோ)", select_crop: "பயிரைத் தேர்ந்தெடுக்கவும்", select_region: "பகுதியைத் தேர்ந்தெடுக்கவும்", chart_tooltip: "நாள் %d: ₹%s", live_commodity: "நேரடி பொருட்கள் விலைகள்", gauge_advice: "முன்னறிவிப்பு வலிமை",
+            }
+        };
+        let currentLang = 'en'; 
+        // FIX: Expose currentLang globally so inline onclick handlers can access it.
+        window.currentLang = currentLang;
+
+        // =========================================================================
+        // 2. UTILITY & DATA FUNCTIONS (SIMULATION/FIREBASE INTERACTION)
+        // =========================================================================
+
+        const generatePriceRange = (crop) => { 
+             const base = CROP_BASES[crop].base;
+             const variance = base * 0.2; 
+             const farmerMin = Math.floor((base - variance) + Math.random() * variance * 0.5);
+             const farmerMax = Math.floor((base + variance) + Math.random() * variance * 0.5);
+             return { farmerMin, farmerMax };
+        };
+        const simulateMarketTrends = () => { 
+             const trends = [];
+             for(let i=0; i<3; i++) {
+                 const crop = CROP_OPTIONS[Math.floor(Math.random() * CROP_OPTIONS.length)];
+                 trends.push({ crop, percentChange: (Math.random() * 5 + 1) * (i < 2 ? 1 : -1), currentPrice: CROP_BASES[crop].base + (Math.random() * 10) });
+             }
+             const topGainer = trends.reduce((max, trend) => trend.percentChange > max.percentChange ? trend : max, { percentChange: -Infinity });
+             const topLoser = trends.reduce((min, trend) => trend.percentChange < min.percentChange ? trend : min, { percentChange: Infinity });
+             
+             const liveCommodities = [
+                 { crop: 'Paddy (IR-20)', price: (2200 + Math.random() * 100).toFixed(0), unit: 'Quintal', change: Math.random() * 2 - 1 },
+                 { crop: 'Cotton (Bales)', price: (35000 + Math.random() * 2000).toFixed(0), unit: 'Bale', change: Math.random() * 2 - 1 },
+                 { crop: 'Turmeric (Kg)', price: (120 + Math.random() * 10).toFixed(2), unit: 'Kg', change: Math.random() * 2 - 1 },
+             ];
+             
+             return { topGainer, topLoser, liveCommodities };
+        };
+        const fetchMLData = async (cropType, region) => { 
+             return new Promise(resolve => {
+                 setTimeout(() => {
+                     const { farmerMin, farmerMax } = generatePriceRange(cropType);
+                     const farmerPrice = Math.floor(Math.random() * (farmerMax - farmerMin) + farmerMin);
+                     const tomorrowPrice = Math.floor(farmerPrice * (1 + (Math.random() * 0.1 - 0.03))); 
+                     const bestRegion = TN_DISTRICTS[Math.floor(Math.random() * TN_DISTRICTS.length)];
+                     const bestRegionPrice = tomorrowPrice + Math.floor(Math.random() * 5 + 1);
+                     
+                     const priceDifference = tomorrowPrice - farmerPrice;
+                     const minDiff = -5;
+                     const maxDiff = 10;
+                     let adviceValue = (priceDifference - minDiff) / (maxDiff - minDiff) * 100;
+                     adviceValue = Math.min(100, Math.max(0, Math.round(adviceValue)));
+                     
+                     const history = Array(30).fill(0).map((_, i) => ({
+                         day: 30 - i,
+                         price: Math.floor(farmerPrice * (1 + (Math.random() * 0.2 - 0.1)) + 5 * Math.sin(i / 5)) 
+                     })).reverse();
+                     
+                     resolve({
+                         cropType, region,
+                         farmerPrice: farmerPrice.toFixed(2),
+                         tomorrowPrice: tomorrowPrice.toFixed(2),
+                         bestRegion,
+                         bestRegionPrice: bestRegionPrice.toFixed(2),
+                         adviceValue: adviceValue, 
+                         priceHistory: history,
+                         marketTrends: simulateMarketTrends()
+                     });
+                 }, 1500); 
+             });
+        };
+
+        const showToast = (message, type = 'success') => {
+            const toastContainer = document.getElementById('toastContainer');
+            if (!toastContainer) return;
+
+            const baseClass = 'fixed top-4 left-1/2 transform -translate-x-1/2 px-4 sm:px-6 py-2 sm:py-3 rounded-xl shadow-2xl transition-all duration-300 z-50 flex items-center toast-enter max-w-[90vw] sm:max-w-md';
+            // NEW: Use green-700 for success
+            let colorClass = type === 'success' ? 'bg-green-700 text-white' : 'bg-red-600 text-white'; 
+            let iconSvg = type === 'success' ? `<svg class="w-6 h-6 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>` : `<svg class="w-6 h-6 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>`;
+
+            const toast = document.createElement('div');
+            toast.className = `${baseClass} ${colorClass} toast-enter-active`;
+            toast.innerHTML = `${iconSvg}<span class="font-semibold text-sm">${message}</span>`;
+            
+            toastContainer.appendChild(toast);
+
+            setTimeout(() => {
+                toast.classList.remove('toast-enter-active');
+                toast.classList.add('toast-exit-active');
+                setTimeout(() => toast.remove(), 500); // Wait for transition
+            }, 3000);
+        };
+
+        // =========================================================================
+        // 3. AUTH & DATA MODIFICATION FUNCTIONS
+        // =========================================================================
+
+        const handleLogin = async (e) => {
+            e.preventDefault();
+            const content = I18N[currentLang];
+
+            // FIX: Added a check for authReady with explicit console warning/user feedback
+            if (!authReady) {
+                console.warn("Auth not ready yet. Blocking login attempt.");
+                showToast(content.login_failed + " Please wait for app initialization.", 'error');
+                return;
+            }
+            console.log("Auth is ready. Attempting login...");
+
+            const mobile = document.getElementById('mobile').value;
+            const password = document.getElementById('password').value;
+
+            if (!mobile || !password) {
+                showToast(content.login_required_fields, 'error');
+                return;
+            }
+            
+            try {
+                const docRef = doc(db, FARMER_COLLECTION_PATH(mobile));
+                const docSnap = await getDoc(docRef);
+
+                if (docSnap.exists() && docSnap.data().password === password) { 
+                    showToast(content.login_success, 'success');
+                    currentMobile = mobile;
+                    localStorage.setItem('agri_mobile', mobile); 
+                    
+                    // Set up real-time listener for the farmer's data
+                    onSnapshot(docRef, (snap) => {
+                        if (snap.exists()) {
+                            farmerData = { coins: 0, lastCheckInTimestamp: new Date(0).toISOString(), ...snap.data() };
+                            // Only re-render the app if the user is currently logged in and viewing the app
+                            if (currentMobile === mobile) renderMainApp(); 
+                        }
+                    }, (error) => { console.error("Error listening to profile:", error); showToast("Failed to load profile.", 'error'); });
+                } else {
+                    showToast(content.login_invalid_credentials, 'error');
+                }
+            } catch (e) {
+                console.error("Login failed: ", e);
+                // FIX: Specific error handling for "client is offline" which often indicates a temporary Firestore connection issue
+                if (e.message && e.message.includes("client is offline")) {
+                     showToast(content.login_failed + " (Network/Initialization issue. Try again in a moment.)", 'error');
+                } else {
+                     showToast(content.login_failed, 'error');
+                }
+            }
+        };
+        
+        const handleLogout = () => {
+            if (auth) signOut(auth);
+            localStorage.removeItem('agri_mobile');
+            farmerData = null;
+            currentMobile = null;
+            showToast(I18N[currentLang].logout_success, 'success');
+            showLogin();
+        };
+
+        const handleRegistration = async (e, isEdit = false) => { 
+            e.preventDefault();
+            const content = I18N[currentLang];
+            
+            // FIX: Added a check for authReady with explicit console warning/user feedback
+            if (!authReady) {
+                 console.warn("Auth not ready yet. Blocking registration attempt.");
+                 showToast(content.register_error + " Please wait for app initialization.", 'error');
+                 return; 
+            }
+            console.log("Auth is ready. Attempting registration/update...");
+
+            window.scrollTo(0, 0);
+
+            const name = document.getElementById('name').value;
+            const mobileInput = document.getElementById('mobile');
+            const mobile = mobileInput.value;
+            const password = document.getElementById('password').value;
+            const cropType = document.getElementById('cropType').value;
+            const region = document.getElementById('region').value;
+            
+            const effectivePassword = isEdit && !password ? farmerData.password : password;
+
+            if (!name || !mobile || !effectivePassword || !cropType || !region) { 
+                showToast(content.required_field, 'error'); 
+                return; 
+            }
+            if (effectivePassword.length < 6) { showToast("Password must be at least 6 characters.", 'error'); return; }
+            
+            const harvestDate = CROP_BASES[cropType]?.harvest || '2025-11-01';
+
+            try {
+                const farmerDocRef = doc(db, FARMER_COLLECTION_PATH(mobile));
+                
+                // Only check existence if it's a new registration
+                if (!isEdit) {
+                    const docSnap = await getDoc(farmerDocRef);
+                    if (docSnap.exists()) {
+                         showToast(content.register_error_exists, 'error');
+                         return;
+                    }
+                }
+
+                const newFarmerData = {
+                    name, contact: mobile, mobile, password: effectivePassword, 
+                    cropType, region, harvestDate, 
+                    registeredAt: farmerData?.registeredAt || new Date().toISOString(), 
+                    updatedAt: new Date().toISOString(),
+                    coins: farmerData?.coins || 0, 
+                    lastCheckInTimestamp: farmerData?.lastCheckInTimestamp || new Date(0).toISOString()
+                };
+
+                // CRITICAL STEP: Set/Update the document in Firestore
+                await setDoc(farmerDocRef, newFarmerData);
+                
+                currentMobile = mobile;
+                localStorage.setItem('agri_mobile', mobile);
+                farmerData = newFarmerData; 
+                
+                showToast(isEdit ? content.update_btn : content.register_success, 'success');
+                currentView = 'dashboard';
+                // If it was an edit, just re-render the profile view for immediate feedback
+                if (isEdit) {
+                    showRegistration(true);
+                } else {
+                    renderMainApp();
+                }
+                
+            } catch (e) {
+                console.error("Error registering/updating farmer: ", e);
+                 // FIX: Specific error handling for "client is offline" which often indicates a temporary Firestore connection issue
+                if (e.message && e.message.includes("client is offline")) {
+                     showToast(content.register_error + " (Network/Initialization issue. Try again in a moment.)", 'error');
+                } else {
+                     showToast(content.register_error, 'error');
+                }
+            }
+        };
+
+        const handleDailyCheckIn = async () => {
+             if (!currentMobile || !farmerData) return;
+             const content = I18N[currentLang];
+             const now = new Date();
+             const lastCheckIn = new Date(farmerData.lastCheckInTimestamp);
+             
+             // Check if 24 hours have passed
+             if (now.getTime() - lastCheckIn.getTime() < (24 * 60 * 60 * 1000)) {
+                 showToast(content.checkin_done, 'error');
+                 return;
+             }
+             
+             try {
+                 const newCoins = farmerData.coins + 50;
+                 const checkInTime = now.toISOString();
+                 
+                 const docRef = doc(db, FARMER_COLLECTION_PATH(currentMobile));
+                 await updateDoc(docRef, { coins: newCoins, lastCheckInTimestamp: checkInTime });
+                 
+                 showToast(content.checkin_success, 'success');
+             } catch (e) {
+                 console.error("Check-in failed:", e);
+                 showToast("Check-in failed.", 'error');
+             }
+        };
+
+        const handleClaimCoins = async () => {
+             if (!currentMobile || !farmerData) return;
+             const content = I18N[currentLang];
+             const coinsToClaim = 1000;
+             
+             if (farmerData.coins < coinsToClaim) {
+                 showToast(content.claim_error_min, 'error');
+                 return;
+             }
+
+             try {
+                 const amount = (coinsToClaim / 1000) * 100; // 1000 coins = 100 INR
+                 const newCoins = farmerData.coins - coinsToClaim;
+                 
+                 const docRef = doc(db, FARMER_COLLECTION_PATH(currentMobile));
+                 await updateDoc(docRef, { coins: newCoins });
+                 
+                 showToast(content.claim_success.replace('%s', amount.toFixed(2)), 'success');
+             } catch (e) {
+                 console.error("Claim failed:", e);
+                 showToast("Claim failed.", 'error');
+             }
+        };
+
+
+        // =========================================================================
+        // 4. CHART & UI RENDERING FUNCTIONS
+        // =========================================================================
+        
+        // Chart.js instance storage (to destroy/recreate charts)
+        let priceChartInstance = null;
+        
+        const drawPriceChart = (canvasId, data, cropType) => {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+
+            // Destroy previous chart instance if it exists
+            if (priceChartInstance) {
+                priceChartInstance.destroy();
+                priceChartInstance = null; // Clear reference
+            }
+            
+            const content = I18N[currentLang];
+            const labels = data.map(d => content.chart_tooltip.replace('%d', d.day).split(':')[0]);
+            const prices = data.map(d => d.price);
+
+            const ctx = canvas.getContext('2d');
+            priceChartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: `${cropType} Price (₹/Kg)`,
+                        data: prices,
+                        // NEW: Use green-700 for line color
+                        borderColor: '#047857', 
+                        backgroundColor: 'rgba(4, 120, 87, 0.1)',
+                        borderWidth: 3,
+                        tension: 0.4,
+                        pointRadius: 3
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    return content.chart_tooltip.replace('%d', context.dataIndex + 1).replace('%s', context.parsed.y.toFixed(2));
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { display: false },
+                        y: { 
+                            beginAtZero: false, 
+                            title: { display: true, text: 'Price (₹/Kg)' }
+                        }
+                    }
+                }
+            });
+        };
+
+        const drawGaugeChart = (canvasId, value, needleColor) => {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+            // Set canvas size dynamically for responsive rendering (using Tailwind w-full)
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetWidth / 2; // Semi-circle aspect ratio
+
+            const ctx = canvas.getContext('2d');
+            const size = canvas.width;
+            const center = size / 2;
+            const radius = size * 0.35;
+            const arcWidth = size * 0.08;
+            ctx.clearRect(0, 0, size, size); 
+
+            const startAngle = Math.PI; // 180 degrees
+            const endAngle = 2 * Math.PI; // 360 degrees
+
+            const drawSegment = (color, start, end) => {
+                ctx.beginPath();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = arcWidth;
+                ctx.arc(center, center, radius, start, end);
+                ctx.stroke();
+            };
+
+            // Gauge segments (Red, Yellow, Green)
+            // Colors: Red (#EF4444), Yellow (#FBBF24), Green (#10B981)
+            drawSegment('#EF4444', startAngle, startAngle + 0.4 * Math.PI); 
+            drawSegment('#FBBF24', startAngle + 0.4 * Math.PI, startAngle + 0.6 * Math.PI); // NEW: Use yellow-500
+            drawSegment('#10B981', startAngle + 0.6 * Math.PI, endAngle);
+
+            ctx.save(); 
+            // Calculate needle angle
+            const normalizedAngle = Math.PI + (value / 100) * Math.PI;
+            ctx.translate(center, center);
+            ctx.rotate(normalizedAngle); 
+
+            // Draw Needle (simple triangle)
+            ctx.beginPath();
+            ctx.moveTo(0, 5);
+            ctx.lineTo(0, -5);
+            ctx.lineTo(radius * 0.9, 0); 
+            ctx.closePath();
+            ctx.fillStyle = needleColor;
+            ctx.fill();
+
+            // Draw center pivot
+            ctx.beginPath();
+            ctx.arc(0, 0, arcWidth / 3, 0, 2 * Math.PI);
+            ctx.fillStyle = '#374151';
+            ctx.fill();
+
+            // Draw value text
+            ctx.rotate(-normalizedAngle); 
+            ctx.fillStyle = '#111827';
+            ctx.font = 'bold 16px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(value + '%', 0, -radius - (arcWidth / 2)); 
+            ctx.restore();
+        };
+
+        const getMenuItem = (viewName, label, iconPath) => {
+            const isActive = currentView === viewName;
+            // NEW: Active state uses yellow-600 (earthy highlight)
+            const activeClass = isActive ? 'bg-yellow-600 bg-opacity-20 text-white' : 'text-green-300 hover:bg-green-700';
+            
+            const baseClass = 'flex items-center justify-center lg:justify-start w-full p-3 rounded-xl transition duration-300 ease-in-out menu-item';
+
+            // NOTE: Using window.showView for global access
+            return `
+                <button data-view="${viewName}" class="${baseClass} ${activeClass} group" onclick="window.showView('${viewName}', ${viewName === 'dashboard'})">
+                    <svg class="w-6 h-6 mr-0 lg:mr-3 transition duration-300 transform group-hover:scale-105" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${iconPath}"></path></svg>
+                    <span class="hidden lg:block font-semibold text-sm">${label}</span>
+                </button>
+            `;
+        };
+
+        const renderDashboardContent = async (shouldFetchML) => {
+            const contentArea = document.getElementById('content-area');
+            const content = I18N[currentLang];
+            const { cropType, region, name } = farmerData;
+
+            // Show Loading State
+            if (shouldFetchML && (!currentMarketData || currentMarketData.cropType !== cropType || currentMarketData.region !== region)) {
+                contentArea.innerHTML = `
+                    <div class="animate-slideIn text-center p-10 bg-white rounded-2xl shadow-xl mt-8">
+                        <div class="w-10 h-10 border-4 border-t-4 border-green-700 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+                        <p class="text-xl font-semibold text-gray-700">${content.loading}</p>
+                        <p class="text-sm text-gray-500 mt-2">Connecting to ML prediction service for ${cropType} in ${region}...</p>
+                    </div>
+                `;
+            }
+
+            try {
+                // Fetch data only if required or if context changed
+                if (shouldFetchML || !currentMarketData || currentMarketData.cropType !== cropType || currentMarketData.region !== region) {
+                    currentMarketData = await fetchMLData(cropType, region);
+                }
+            } catch (error) {
+                console.error("Critical Error: Failed to load dashboard data.", error);
+                contentArea.innerHTML = `<div class="p-8 text-center bg-red-100 text-red-700 rounded-2xl shadow-xl mt-8">
+                    <h2 class="text-2xl font-bold">Data Fetch Failed</h2>
+                    <p>Could not retrieve market data. Please try reloading the app.</p>
+                </div>`;
+                return;
+            }
+
+            const marketData = currentMarketData;
+            const { farmerPrice, tomorrowPrice, bestRegion, bestRegionPrice, adviceValue, marketTrends } = marketData;
+            
+            // Determine Advice based on Prediction Value
+            let adviceText, adviceAction, adviceColor, needleColor;
+            if (adviceValue >= 60) {
+                adviceAction = content.sell; adviceText = content.sell_advice; adviceColor = 'bg-green-600'; needleColor = '#10B981';
+            } else if (adviceValue >= 40) {
+                adviceAction = content.hold; adviceText = content.hold_advice; adviceColor = 'bg-yellow-600'; needleColor = '#D97706'; // NEW: Yellow-600
+            } else {
+                adviceAction = content.wait; adviceText = content.wait_advice; adviceColor = 'bg-red-600'; needleColor = '#EF4444';
+            }
+
+            const currentPriceTitle = content.current_price.replace('%s', cropType);
+            const gainer = marketTrends.topGainer;
+            const loser = marketTrends.topLoser;
+            const liveCommodities = marketTrends.liveCommodities;
+
+            contentArea.innerHTML = `
+                <div class="animate-slideIn">
+                    <header class="mb-8 p-4 bg-white rounded-2xl shadow-lg flex flex-col sm:flex-row justify-between items-start sm:items-center transition duration-300">
+                        <div>
+                            <h1 class="text-3xl sm:text-4xl font-extrabold text-gray-800">${content.dashboard_h}</h1>
+                            <!-- NEW: text-green-800 for emphasis -->
+                            <p class="text-lg text-gray-600 mt-1">${content.welcome}, <span class="font-bold text-green-800">${name}</span>! </p>
+                            <!-- NEW: text-yellow-600 for crop/region -->
+                            <p class="text-sm text-gray-500 mt-1 font-semibold">Your Crop: <span class="text-yellow-600">${cropType}</span> in <span class="text-yellow-600">${region}</span></p>
+                            <p class="text-xs text-gray-400 mt-1">${content.harvest_date} ${farmerData.harvestDate}</p>
+                        </div>
+                        <!-- NEW: bg-yellow-600 for language switch -->
+                        <button onclick="window.switchLanguage(window.currentLang === 'en' ? 'ta' : 'en')" class="mt-4 sm:mt-0 flex items-center text-sm font-bold p-2 px-3 rounded-full bg-yellow-600 text-white hover:bg-yellow-700 transition duration-300 shadow-lg transform hover:scale-105">
+                            ${currentLang === 'en' ? 'தமிழ் (TA)' : 'English (EN)'} 
+                            <svg class="w-4 h-4 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 0115 16.5m-8.5.5a18.022 18.022 0 016.5 0M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"></path></svg>
+                        </button>
+                    </header>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <!-- ML Prediction & Advice Card (Col 1/3) -->
+                        <div class="lg:col-span-2 bg-white p-6 rounded-2xl shadow-xl border-t-4 ${adviceColor.replace('bg-', 'border-')}">
+                            <h2 class="text-2xl font-bold text-gray-800 mb-4">${content.prediction_h}</h2>
+                            <div class="flex flex-col sm:flex-row items-center justify-between">
+                                <div class="w-full sm:w-1/3 text-center mb-4 sm:mb-0">
+                                    <h3 class="text-sm text-gray-500 font-semibold uppercase">${content.gauge_advice}</h3>
+                                    <div class="w-full max-w-[200px] mx-auto">
+                                        <canvas id="adviceGauge"></canvas>
+                                    </div>
+                                </div>
+                                <div class="w-full sm:w-2/3 p-4 text-center sm:border-l border-gray-100">
+                                    <p class="text-5xl font-extrabold text-gray-800 mb-3">${adviceAction}</p>
+                                    <p class="text-lg text-gray-600">${adviceText}</p>
+                                    <!-- NEW: text-green-700 -->
+                                    <p class="text-sm text-green-700 font-bold mt-3">Tomorrow's Estimated Price: ₹${tomorrowPrice}/Kg</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Current Price & Best Region Card (Col 2/3) -->
+                        <div class="bg-white p-6 rounded-2xl shadow-xl border-t-4 border-yellow-600">
+                            <h2 class="text-2xl font-bold text-gray-800 mb-4">${currentPriceTitle}</h2>
+                            <div class="space-y-4">
+                                <div>
+                                    <p class="text-sm text-gray-500">${content.farmer_price}:</p>
+                                    <p class="text-3xl font-bold text-gray-800">₹${farmerPrice} / Kg</p>
+                                </div>
+                                <div class="border-t border-gray-100 pt-4">
+                                    <p class="text-sm text-gray-500">${content.best_region}:</p>
+                                    <!-- NEW: text-green-700 -->
+                                    <p class="text-xl font-bold text-green-700">${bestRegion}</p>
+                                    <p class="text-sm text-gray-600">Max Price: ₹${bestRegionPrice} / Kg</p>
+                                </div>
+                            </div>
+                            <!-- NEW: bg-green-700 for main button -->
+                            <button class="mt-6 w-full bg-green-700 text-white font-bold py-3 rounded-xl hover:bg-green-800 transition duration-300 shadow-md">
+                                ${content.consultation}
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Market Trends & Price History (Full Width) -->
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 mt-4 sm:mt-6 px-4 sm:px-6 lg:px-8">
+                        <!-- Price History Chart -->
+                        <div class="lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl shadow-xl">
+                            <h2 class="text-xl sm:text-2xl font-bold text-gray-800 mb-4">${content.price_history}</h2>
+                            <div class="h-[250px] sm:h-[300px]"><canvas id="priceHistoryChart"></canvas></div>
+                        </div>
+
+                        <!-- Market Trends -->
+                        <!-- NEW: border-green-700 -->
+                        <div class="bg-white p-6 rounded-2xl shadow-xl border-l-4 border-green-700">
+                            <h2 class="text-xl font-bold text-gray-800 mb-4">${content.market_trends}</h2>
+                            <div class="space-y-3 sm:space-y-4">
+                                <!-- Top Gainer -->
+                                <div class="border-b pb-3 border-gray-100">
+                                    <p class="text-xs sm:text-sm text-gray-500">${content.top_gainer}:</p>
+                                    <p class="text-lg sm:text-xl font-semibold text-green-600">${gainer.crop}</p>
+                                    <p class="text-xs sm:text-sm text-gray-600">+${gainer.percentChange.toFixed(2)}% | ₹${gainer.currentPrice.toFixed(2)}/Kg</p>
+                                </div>
+                                <!-- Top Loser -->
+                                <div class="border-b pb-3 border-gray-100">
+                                    <p class="text-sm text-gray-500">${content.top_loser}:</p>
+                                    <p class="text-xl font-semibold text-red-600">${loser.crop}</p>
+                                    <p class="text-sm text-gray-600">${loser.percentChange.toFixed(2)}% | ₹${loser.currentPrice.toFixed(2)}/Kg</p>
+                                </div>
+                                <!-- Live Commodities -->
+                                <div class="pt-2">
+                                    <p class="text-sm text-gray-500 font-bold mb-2">${content.live_commodity}:</p>
+                                    ${liveCommodities.map(c => `
+                                        <div class="flex justify-between text-sm text-gray-700">
+                                            <span>${c.crop}</span>
+                                            <span class="font-semibold text-${c.change > 0 ? 'green' : 'red'}-600">₹${c.price}/${c.unit} (${c.change.toFixed(1)}%)</span>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            // Execute Chart Rendering
+            // We need to wait for the DOM to update before drawing the canvas
+            requestAnimationFrame(() => {
+                drawGaugeChart('adviceGauge', adviceValue, needleColor);
+                drawPriceChart('priceHistoryChart', marketData.priceHistory, cropType);
+            });
+        };
+
+        const renderSchemesContent = () => {
+            const contentArea = document.getElementById('content-area');
+            const content = I18N[currentLang];
+            
+            const schemes = [
+                { title: content.scheme1_title, desc: content.scheme1_desc, icon: 'M12 14v10M2 17h20M5 10a7 7 0 0114 0v4H5v-4z' },
+                { title: content.scheme2_title, desc: content.scheme2_desc, icon: 'M9 12h6m-3-3v6M10 20v-6h4v6a2 2 0 002-2v-4a2 2 0 00-2-2h-4a2 2 0 00-2 2v4a2 2 0 002 2z' },
+                { title: content.scheme3_title, desc: content.scheme3_desc, icon: 'M3 10v11h18V10H3zm2-3h14V5H5v2z' }
+            ];
+
+            contentArea.innerHTML = `
+                <div class="animate-slideIn px-4 sm:px-6 lg:px-8">
+                    <h1 class="text-2xl sm:text-3xl font-extrabold text-gray-800 mb-4">${content.schemes_h}</h1>
+                    <p class="text-base sm:text-lg text-gray-600 mb-8">${content.schemes_intro}</p>
+
+                    <div class="space-y-4 sm:space-y-6">
+                        ${schemes.map(scheme => `
+                            <!-- NEW: border-green-700 and text-green-700, responsive padding -->
+                            <div class="bg-white p-4 sm:p-6 rounded-2xl shadow-xl border-l-4 border-green-700 flex flex-col sm:flex-row items-start space-y-3 sm:space-y-0 sm:space-x-4 transition duration-300 hover:shadow-2xl">
+                                <svg class="w-8 h-8 text-green-700 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${scheme.icon}"></path></svg>
+                                <div>
+                                    <h2 class="text-xl font-bold text-gray-800 mb-2">${scheme.title}</h2>
+                                    <p class="text-gray-600">${scheme.desc}</p>
+                                    <a href="#" class="mt-3 inline-block text-sm font-semibold text-yellow-600 hover:text-yellow-700 transition duration-300">View Details & Apply →</a>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        };
+        
+        const renderRewardsContent = () => {
+            const contentArea = document.getElementById('content-area');
+            const content = I18N[currentLang];
+            
+            const now = new Date();
+            const lastCheckIn = new Date(farmerData.lastCheckInTimestamp);
+            const checkedInToday = (now.getTime() - lastCheckIn.getTime()) < (24 * 60 * 60 * 1000);
+            
+            const checkInButtonHTML = checkedInToday 
+                ? `<button disabled class="w-full bg-gray-400 text-white font-bold py-4 rounded-xl cursor-not-allowed opacity-70">${content.checkin_done}</button>`
+                : `<button onclick="window.handleDailyCheckIn()" class="w-full bg-green-700 hover:bg-green-800 text-white font-bold py-4 rounded-xl transition duration-300 ease-in-out transform hover:scale-[1.01] shadow-md">${content.checkin_btn}</button>`;
+
+            contentArea.innerHTML = `
+                <div class="animate-slideIn px-4 sm:px-6 lg:px-8">
+                    <h1 class="text-2xl sm:text-3xl font-extrabold text-gray-800 mb-4 sm:mb-6">${content.rewards_h}</h1>
+                    
+                    <!-- NEW: text-yellow-600 accent and border-yellow-600 -->
+                    <div class="bg-white p-4 sm:p-6 rounded-2xl shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 sm:mb-8 border-t-4 border-yellow-600 space-y-3 sm:space-y-0">
+                        <div>
+                            <p class="text-xl font-semibold text-gray-500">${content.welcome}, ${farmerData.name}!</p>
+                            <p class="text-4xl font-extrabold text-yellow-600 mt-1">${farmerData.coins} Coins</p>
+                        </div>
+                        <svg class="w-16 h-16 text-yellow-600" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"></path></svg>
+                    </div>
+
+                    <div class="bg-white p-4 sm:p-6 rounded-2xl shadow-xl mb-6 sm:mb-8">
+                        <h2 class="text-xl sm:text-2xl font-bold text-gray-700 mb-3 sm:mb-4">Daily Check-in</h2>
+                        <p class="text-sm sm:text-base text-gray-500 mb-4">Check in daily to earn 50 coins and boost your Smart Farmer status!</p>
+                        ${checkInButtonHTML}
+                    </div>
+
+                    <!-- NEW: border-green-700 -->
+                    <div class="bg-white p-6 rounded-2xl shadow-xl border-l-4 border-green-700">
+                        <h2 class="text-2xl font-bold text-gray-700 mb-4">Cash Rewards</h2>
+                        <p class="text-gray-500 mb-4">Redeem 1000 coins for a ₹100 cash reward.</p>
+                        <!-- NEW: bg-green-700 -->
+                        <button onclick="window.handleClaimCoins()" class="${farmerData.coins < 1000 ? 'bg-gray-400 cursor-not-allowed' : 'bg-green-700 hover:bg-green-800'} w-full text-white font-bold py-4 rounded-xl transition duration-300 ease-in-out transform hover:scale-[1.01] shadow-md" ${farmerData.coins < 1000 ? 'disabled' : ''}>
+                            ${content.claim_btn} (${farmerData.coins} / 1000 Coins)
+                        </button>
+                    </div>
+                </div>
+            `;
+        };
+
+        // =========================================================================
+        // 5. VIEW MANAGEMENT
+        // =========================================================================
+        
+        const applyLanguageSwitchListeners = () => {
+            const langSwitchButton = document.getElementById('langSwitchButton');
+            if (langSwitchButton) {
+                // NOTE: Using window.switchLanguage for global access
+                // FIX: Use window.currentLang to read state from the global scope
+                langSwitchButton.addEventListener('click', () => window.switchLanguage(window.currentLang === 'en' ? 'ta' : 'en'));
+            }
+        };
+
+        const switchLanguage = (lang) => { 
+             currentLang = lang;
+             // FIX: Update the global variable on language switch
+             window.currentLang = lang;
+            if (currentMobile) {
+                // If logged in, reload the main app to update menus and content
+                renderMainApp(false); 
+                // Re-render the current view
+                showView(currentView, currentView === 'dashboard');
+            } else if (authReady) {
+                // If not logged in, just show the login screen (which will apply the new language)
+                showLogin(); 
+            }
+        };
+
+        const showView = (viewName, shouldFetchML = false) => {
+            currentView = viewName;
+            const contentArea = document.getElementById('content-area');
+            if (!contentArea) return;
+            
+            // This relies on the buttons being updated via renderMainApp on language change
+            // For immediate UI feedback, we manually update the active state
+            document.querySelectorAll('.menu-item').forEach(el => {
+                const isActive = el.dataset.view === viewName;
+                // NEW: Use yellow-600 for active state in the new theme
+                el.classList.toggle('bg-yellow-600', isActive);
+                el.classList.toggle('bg-opacity-20', isActive);
+                el.classList.toggle('text-white', isActive);
+                el.classList.toggle('text-green-300', !isActive); // NEW: text-green-300
+                el.classList.toggle('hover:bg-green-700', !isActive); // NEW: hover:bg-green-700
+            });
+
+            if (viewName === 'profile') {
+                 showRegistration(true);
+                 return;
+            }
+            
+            // Clear content area
+            contentArea.innerHTML = ''; 
+            
+            if (viewName === 'dashboard') {
+                renderDashboardContent(shouldFetchML);
+            } else if (viewName === 'schemes') {
+                renderSchemesContent();
+            } else if (viewName === 'rewards') {
+                renderRewardsContent();
+            }
+            window.scrollTo(0, 0); 
+        };
+
+        const showRegistration = (isEdit = false) => {
+            const container = document.getElementById('app-container');
+            // If editing, use the content area, otherwise use the main container (for full screen view)
+            const contentArea = isEdit ? document.getElementById('content-area') : container;
+            const content = I18N[currentLang];
+            
+            const mobileValue = farmerData?.mobile || '';
+            const nameValue = farmerData?.name || '';
+            const cropValue = farmerData?.cropType || '';
+            const regionValue = farmerData?.region || '';
+            const passPlaceholder = isEdit ? 'Leave blank to keep current password' : content.register_pass_placeholder;
+            
+            const wrapperStart = isEdit ? '' : `
+                <!-- NEW: bg-stone-100 wrapper for registration form -->
+                <div class="flex items-center justify-center min-h-screen bg-stone-100 p-4">
+            `;
+            const wrapperEnd = isEdit ? '' : `
+                </div>
+            `;
+            
+            contentArea.innerHTML = `
+                ${wrapperStart}
+                <!-- NEW: text-green-800 and border-green-700 accents -->
+                <div class="animate-slideIn p-4 sm:p-8 bg-white rounded-2xl shadow-2xl max-w-2xl mx-auto ${!isEdit ? 'w-full' : 'mt-4'} border-t-4 border-green-700">
+                     <div class="flex justify-between items-center mb-4">
+                         <h2 class="text-3xl font-extrabold text-green-800 text-center">${isEdit ? content.menu_profile : content.register_h}</h2>
+                         <!-- NEW: bg-yellow-600 for language switch -->
+                         <button id="langSwitchButton" class="text-xs font-semibold p-1 px-2 rounded-lg bg-yellow-600 text-white hover:bg-yellow-700 transition duration-300">
+                            ${currentLang === 'en' ? 'தமிழ் (TA)' : 'English (EN)'}
+                        </button>
+                    </div>
+                    <form id="registrationForm">
+                        <div class="space-y-4">
+                            <div>
+                                <label for="name" class="block text-sm font-medium text-gray-700">${content.name}</label>
+                                <!-- NEW: focus:ring-green-700 focus:border-green-700 -->
+                                <input type="text" id="name" value="${nameValue}" required class="w-full mt-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-green-700 focus:border-green-700 shadow-sm" placeholder="${content.name}">
+                            </div>
+                            <div>
+                                <label for="mobile" class="block text-sm font-medium text-gray-700">${isEdit ? content.contact : content.register_mobile}</label>
+                                <input type="tel" id="mobile" value="${mobileValue}" ${isEdit ? 'disabled' : 'required'} class="w-full mt-1 px-4 py-2 border border-gray-300 rounded-lg ${isEdit ? 'bg-gray-100 cursor-not-allowed' : 'focus:ring-green-700 focus:border-green-700'} shadow-sm" placeholder="9999988888">
+                                ${isEdit ? '<p class="text-xs text-gray-500 mt-1">Mobile number cannot be changed once registered.</p>' : ''}
+                            </div>
+                            <div>
+                                <label for="password" class="block text-sm font-medium text-gray-700">${isEdit ? 'New Password' : content.register_pass}</label>
+                                <input type="password" id="password" ${isEdit ? '' : 'required'} minlength="6" class="w-full mt-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-green-700 focus:border-green-700 shadow-sm" placeholder="${passPlaceholder}">
+                            </div>
+                            <div>
+                                <label for="cropType" class="block text-sm font-medium text-gray-700">${content.crop_type}</label>
+                                <select id="cropType" required class="w-full mt-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-green-700 focus:border-green-700 shadow-sm">
+                                    <option value="">${content.select_crop}</option>
+                                    ${CROP_OPTIONS.map(crop => `<option value="${crop}" ${crop === cropValue ? 'selected' : ''}>${crop}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div>
+                                <label for="region" class="block text-sm font-medium text-gray-700">${content.region}</label>
+                                <select id="region" required class="w-full mt-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-green-700 focus:border-green-700 shadow-sm">
+                                    <option value="">${content.select_region}</option>
+                                    ${TN_DISTRICTS.map(district => `<option value="${district}" ${district === regionValue ? 'selected' : ''}>${district}</option>`).join('')}
+                                </select>
+                            </div>
+                        </div>
+                        
+                        <!-- NEW: bg-green-700 and shadow-green-300 -->
+                        <button type="submit" class="w-full mt-8 bg-green-700 hover:bg-green-800 text-white font-bold py-3 rounded-xl transition duration-300 shadow-md shadow-green-300">
+                            ${isEdit ? content.update_btn : content.register_btn}
+                        </button>
+                    </form>
+                    
+                    ${!isEdit ? `<button onclick="window.showLogin()" class="mt-4 w-full text-center text-sm text-green-700 hover:text-green-800 font-semibold transition duration-300">
+                         ${content.login_btn}
+                    </button>` : ''}
+                </div>
+                ${wrapperEnd}
+            `;
+            
+            // NOTE: Attaching handleRegistration to the window scope is necessary for the next step to reliably find it.
+            document.getElementById('registrationForm').addEventListener('submit', (e) => window.handleRegistration(e, isEdit));
+            applyLanguageSwitchListeners();
+        };
+
+        const showLogin = () => {
+            const container = document.getElementById('app-container');
+            const content = I18N[currentLang];
+            
+            container.innerHTML = `
+                <!-- NEW: Agri Farm Theme Background (Deep Green/Earth) -->
+                <div class="flex items-center justify-center min-h-screen bg-green-800 p-4">
+                    <!-- NEW: Card with deep green accent and shadow -->
+                    <div class="w-full max-w-sm bg-white p-8 rounded-2xl shadow-2xl border-t-4 border-green-700 animate-fadeIn">
+                        <div class="flex justify-between items-center mb-4">
+                            <!-- NEW: text-green-800 for title -->
+                            <h1 class="text-3xl font-extrabold text-green-800">${content.title}</h1>
+                            <!-- NEW: bg-yellow-600 for language switch -->
+                            <button id="langSwitchButton" class="text-xs font-semibold p-1 px-2 rounded-lg bg-yellow-600 text-white hover:bg-yellow-700 transition duration-300">
+                                ${currentLang === 'en' ? 'தமிழ் (TA)' : 'English (EN)'}
+                            </button>
+                        </div>
+                        <p class="text-gray-500 mb-6 text-sm italic">${content.moto}</p>
+                        <form id="loginForm">
+                            <div class="mb-4">
+                                <label for="mobile" class="block text-sm font-medium text-gray-600 mb-1">${content.login_mobile}</label>
+                                <!-- NEW: focus:ring-green-700 focus:border-green-700 -->
+                                <input type="tel" id="mobile" required class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-green-700 focus:border-green-700 transition duration-300 shadow-sm" placeholder="9999988888">
+                            </div>
+                            
+                            <div class="mb-6">
+                                <label for="password" class="block text-sm font-medium text-gray-600 mb-1">${content.login_pass}</label>
+                                <!-- NEW: focus:ring-green-700 focus:border-green-700 -->
+                                <input type="password" id="password" required class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-green-700 focus:border-green-700 transition duration-300 shadow-sm" placeholder="******">
+                                <p class="text-xs text-gray-500 mt-1 italic">${content.login_note}</p>
+                            </div>
+
+                            <!-- NEW: bg-green-700 and shadow-green-300 -->
+                            <button type="submit" class="w-full bg-green-700 hover:bg-green-800 text-white font-bold py-3 rounded-xl transition duration-300 ease-in-out transform hover:scale-[1.01] shadow-md shadow-green-300">
+                                ${content.login_btn}
+                            </button>
+                        </form>
+                        
+                        <!-- NEW: text-green-700 for link -->
+                        <button onclick="window.showRegistration()" class="mt-4 w-full text-center text-sm text-green-700 hover:text-green-800 font-semibold transition duration-300">
+                             ${content.login_register_link}
+                        </button>
+                    </div>
+                </div>
+            `;
+            
+            document.getElementById('loginForm').addEventListener('submit', handleLogin);
+            applyLanguageSwitchListeners();
+        };
+        
+        const renderMainApp = async (startView = true) => { 
+             if (!farmerData) return;
+            const content = I18N[currentLang];
+            const container = document.getElementById('app-container');
+            
+            container.innerHTML = `
+                <!-- NEW: Main background is stone-100 -->
+                <div class="min-h-screen bg-stone-100 flex">
+                    <!-- Left Sidebar (Fixed, Vertical - Narrow on mobile, Wide on desktop) -->
+                    <!-- NEW: bg-green-900 for sidebar and border-green-800 -->
+                    <div id="sidebar" class="fixed top-0 left-0 w-16 lg:w-64 h-screen bg-green-900 shadow-2xl z-40 flex flex-col transition-all duration-300">
+                        
+                        <!-- Logo/Header -->
+                        <!-- NEW: text-yellow-500 for logo accent and border-green-800 -->
+                        <div class="flex items-center justify-center lg:justify-start h-16 border-b border-green-800 p-3 lg:p-4 mb-4">
+                            <svg class="w-8 h-8 text-yellow-500 mr-0 lg:mr-3 transform transition-transform duration-300 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 8v8m-4-8v8m-4-8v8M6 4h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2z"></path></svg>
+                            <h2 class="hidden lg:block text-2xl font-extrabold text-yellow-500">${content.title}</h2>
+                        </div>
+
+                        <!-- Menu Buttons -->
+                        <div class="flex flex-col space-y-2 px-2 lg:px-4 flex-grow">
+                            <!-- NEW: text-green-300 for default and text-green-200 for link colors -->
+                            ${getMenuItem('dashboard', content.menu_dashboard, 'M3 12l2-2m0 0l7-7 4 4M5 12h2.5M19 12h2.5M10 16h4M12 21v-5')}
+                            ${getMenuItem('schemes', content.menu_schemes, 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h.01M15 7H9')}
+                            ${getMenuItem('rewards', content.menu_rewards, 'M12 8c-1.657 0-3 1.343-3 3s1.343 3 3 3 3-1.343 3-3V5m-3 3v8')}
+                            ${getMenuItem('profile', content.menu_profile, 'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z')}
+                        </div>
+
+                        <!-- Footer Actions -->
+                        <!-- NEW: border-green-800 -->
+                        <div class="mt-auto p-2 lg:p-4 border-t border-green-800">
+                             <p class="hidden lg:block text-xs text-gray-500 mb-2">${content.user_id}: <span class="font-mono text-gray-400 break-all">${currentMobile}</span></p>
+                            <!-- Logout uses window.handleLogout for global access -->
+                            <button onclick="window.handleLogout()" class="w-full text-sm font-semibold p-2 lg:p-3 bg-red-600 text-white hover:bg-red-700 rounded-xl transition duration-300 transform hover:scale-[1.02] shadow-md">
+                                <span class="hidden lg:inline">${content.logout}</span>
+                                <span class="lg:hidden flex justify-center"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path></svg></span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Right Content Area -->
+                    <div id="content-area" class="flex-grow p-4 sm:p-8 ml-16 lg:ml-64 transition-all duration-300">
+                        <!-- Content will be injected here -->
+                    </div>
+                </div>
+            `;
+
+            // Start the view
+            if(startView) showView(currentView, true);
+        };
+        
+        // =========================================================================
+        // 6. INITIALIZATION & ENTRY POINT
+        // =========================================================================
+
+        const attemptAutoLogin = async (mobile) => {
+            if (!mobile || !authReady) return showLogin();
+            
+            try {
+                const docRef = doc(db, FARMER_COLLECTION_PATH(mobile));
+                const docSnap = await getDoc(docRef);
+
+                if (docSnap.exists()) {
+                    currentMobile = mobile;
+                    // Set up listener for real-time updates
+                    onSnapshot(docRef, (snap) => {
+                        if (snap.exists()) {
+                            farmerData = { coins: 0, lastCheckInTimestamp: new Date(0).toISOString(), ...snap.data() };
+                            // Check if the app is already rendered before re-rendering
+                            if (document.getElementById('sidebar')) {
+                                renderMainApp(false); // Only re-render content/menus
+                                showView(currentView, currentView === 'dashboard');
+                            } else {
+                                renderMainApp(); // Initial render
+                            }
+                        } else {
+                            // Document was deleted
+                            handleLogout();
+                        }
+                    }, (error) => { console.error("Error listening to profile:", error); showLogin(); });
+                } else {
+                    // Mobile number is in localStorage but not in Firestore
+                    localStorage.removeItem('agri_mobile');
+                    showLogin();
+                }
+            } catch (e) {
+                console.error("Auto login failed:", e);
+                showLogin();
+            }
+        }
+
+        const initFirebase = async () => { 
+            if (!firebaseConfig) { 
+                console.error("Firebase Config is not defined. Using default login view."); 
+                authReady = true; 
+                return showLogin();
+            }
+            try {
+                setLogLevel('Debug');
+                const config = typeof firebaseConfig === 'string' ? JSON.parse(firebaseConfig) : firebaseConfig;
+                app = initializeApp(config);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Sign in anonymously or with custom token for Firebase Rules access
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) { 
+                        userId = user.uid; 
+                        authReady = true;
+                        console.log("Firebase Auth State Changed: User authenticated. authReady set to true.");
+
+                        const storedMobile = localStorage.getItem('agri_mobile');
+                        if (storedMobile) {
+                            // If user was previously logged in, attempt to reload their profile
+                            await attemptAutoLogin(storedMobile);
+                        } else {
+                            // New anonymous session, show login form
+                            showLogin(); 
+                        }
+
+                    } else {
+                        // User signed out
+                        authReady = false;
+                        userId = null;
+                        farmerData = null;
+                        currentMobile = null;
+                        localStorage.removeItem('agri_mobile');
+                        console.log("Firebase Auth State Changed: User signed out. Showing login.");
+                        showLogin(); 
+                    }
+                });
+
+                // Since we rely on onAuthStateChanged, we don't need to manually sign in here.
+                // However, for systems that require an immediate token sign-in:
+                if (initialAuthToken) {
+                     await signInWithCustomToken(auth, initialAuthToken).catch(e => console.error("Custom token sign-in failed:", e));
+                } else {
+                    await signInAnonymously(auth).catch(e => console.error("Anonymous sign-in failed:", e));
+                }
+
+            } catch (e) { 
+                console.error("Error initializing Firebase:", e); 
+                showToast("App initialization failed. Check console.", 'error');
+                showLogin();
+            }
+        };
+
+        // =========================================================================
+        // 7. GLOBAL EXPOSURE FOR INLINE ONCLICK HANDLERS (THE FIX)
+        // =========================================================================
+        // IMPORTANT FIX: Expose functions to the global window object because 
+        // inline HTML event handlers (onclick) cannot reliably access module-scoped functions.
+        window.showLogin = showLogin;
+        window.showRegistration = showRegistration;
+        window.showView = showView;
+        window.handleLogout = handleLogout;
+        window.handleDailyCheckIn = handleDailyCheckIn;
+        window.handleClaimCoins = handleClaimCoins;
+        window.switchLanguage = switchLanguage;
+        window.handleRegistration = handleRegistration; // Also exposed in case it's used elsewhere later
+        // window.currentLang is already initialized at the start of the script.
+        
+        // Ensure Canvas is initialized before running scripts
+        document.addEventListener('DOMContentLoaded', initFirebase);
+
+    </script>
+    
+    <!-- OPTIMIZATION 2: Embedded Custom Styles for transitions/layout -->
+    <style>
+        /* NEW: Use a more earthy font stack for a grounded feel */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body { 
+            font-family: 'Inter', sans-serif; 
+            /* NEW: Change default background to a warmer tone */
+            background-color: #f7f3ed; /* bg-stone-100 */
+        }
+        
+        .animate-fadeIn { animation: fadeIn 0.5s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-slideIn { animation: slideIn 0.5s ease-out; }
+        @keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
+
+        /* Toast Styles (Using CSS for animations) */
+        #toastContainer { position: fixed; top: 0; left: 0; width: 100%; pointer-events: none; z-index: 50; }
+        .toast-enter-active { opacity: 1; transform: translateY(0) translateX(-50%) !important; transition: opacity 0.5s, transform 0.5s; }
+        .toast-exit-active { opacity: 0; transform: translateY(-100px) translateX(-50%) !important; transition: opacity 0.5s, transform 0.5s; }
+
+        /* Mobile Layout */
+        #sidebar { width: 4rem; } /* w-16 */
+        #content-area { margin-left: 4rem; min-height: 100vh; } /* ml-16 */
+
+        /* Desktop Layout (lg:w-64: 256px) */
+        @media (min-width: 1024px) {
+            #sidebar { width: 16rem; }
+            #content-area { margin-left: 16rem; }
+        }
+    </style>
+</head>
+<body>
+    <!-- Toast Container (outside the main app container for fixed positioning) -->
+    <div id="toastContainer"></div>
+    
+    <!-- Main Application Container -->
+    <div id="app-container" class="pt-0">
+        <!-- Initial Loading State (uses the new theme's colors) -->
+        <div class="flex items-center justify-center min-h-screen bg-stone-100 p-4">
+            <h1 class="text-xl text-green-700 animate-pulse">Loading App and Authenticating...</h1>
+        </div>
+    </div>
+</body>
+</html>
